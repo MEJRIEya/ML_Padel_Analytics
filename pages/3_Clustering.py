@@ -58,7 +58,7 @@ section_label("Player statistics")
 col1, col2 = st.columns(2)
 
 with col1:
-    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#ef9f27;">WPT Ranking</div>', unsafe_allow_html=True)
+    st.markdown('<div style="background:#0d0d1a;border:1px solid #1e1e2e;border-top:2px solid #ef9f27;border-radius:12px;padding:1rem 1rem .6rem;margin-bottom:.4rem;"><b style="font-family:Syne,sans-serif;font-size:.75rem;color:#ef9f27;text-transform:uppercase;letter-spacing:1.5px;">WPT Ranking</b>', unsafe_allow_html=True)
     points   = st.number_input("WPT Points",     min_value=0,  value=1000, step=50)
     position = st.number_input("Ranking position", min_value=1, value=25,  step=1)
     move     = st.number_input("Move (rank change)", value=0, step=1,
@@ -68,7 +68,7 @@ with col1:
     st.markdown('</div>', unsafe_allow_html=True)
 
 with col2:
-    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#55556a;">Performance stats</div>', unsafe_allow_html=True)
+    st.markdown('<div style="background:#0d0d1a;border:1px solid #1e1e2e;border-top:2px solid #55556a;border-radius:12px;padding:1rem 1rem .6rem;margin-bottom:.4rem;"><b style="font-family:Syne,sans-serif;font-size:.75rem;color:#55556a;text-transform:uppercase;letter-spacing:1.5px;">Performance stats</b>', unsafe_allow_html=True)
     total_wins = st.number_input("Wins",   min_value=0, value=20, step=1)
     total_loss = st.number_input("Losses", min_value=0, value=10, step=1)
     total_matchs = total_wins + total_loss
@@ -85,7 +85,7 @@ metric_row([
 ])
 
 # ─── Predict ─────────────────────────────────────────────────────────────────
-st.markdown('<hr class="dark-divider">', unsafe_allow_html=True)
+st.markdown('<hr style="border:none;border-top:1px solid #1a1a2a;margin:1.5rem 0;">', unsafe_allow_html=True)
 predict = st.button("Identify player profile", type="primary", use_container_width=True)
 
 if predict:
@@ -153,12 +153,18 @@ if predict:
         vals    = [input_dict.get(f, 0) for f in radar_f]
         v_norm  = [min(v / refs.get(f, max(abs(v), 1)), 1.0) for v, f in zip(vals, radar_f)]
 
+        # Convert hex color to rgba for Plotly compatibility
+        def hex_to_rgba(hex_color, alpha=0.2):
+            h = hex_color.lstrip('#')
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return f"rgba({r},{g},{b},{alpha})"
+
         fig_r = go.Figure(go.Scatterpolar(
             r=v_norm + [v_norm[0]],
             theta=radar_f + [radar_f[0]],
             fill='toself',
             line_color=color,
-            fillcolor=color + "33",
+            fillcolor=hex_to_rgba(color, 0.2),
             name="Player",
         ))
         fig_r.update_layout(

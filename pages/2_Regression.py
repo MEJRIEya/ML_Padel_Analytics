@@ -48,7 +48,7 @@ section_label("Match parameters")
 col1, col2, col3 = st.columns(3)
 
 with col1:
-    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#378add;">Winner stats</div>', unsafe_allow_html=True)
+    st.markdown('<div style="background:#0d0d1a;border:1px solid #1e1e2e;border-top:2px solid #378add;border-radius:12px;padding:1rem 1rem .6rem;margin-bottom:.4rem;"><b style="font-family:Syne,sans-serif;font-size:.75rem;color:#378add;text-transform:uppercase;letter-spacing:1.5px;">Winner stats</b>', unsafe_allow_html=True)
     pts_winner = st.number_input("Points (Winner)",        min_value=0, value=1500, step=50)
     pts_w1     = st.number_input("Points W1 (dim_player)", min_value=0, value=1500, step=50)
     pos_w1     = st.number_input("Position W1",            min_value=1, value=8,    step=1)
@@ -56,7 +56,7 @@ with col1:
     st.markdown('</div>', unsafe_allow_html=True)
 
 with col2:
-    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#55556a;">Match details</div>', unsafe_allow_html=True)
+    st.markdown('<div style="background:#0d0d1a;border:1px solid #1e1e2e;border-top:2px solid #55556a;border-radius:12px;padding:1rem 1rem .6rem;margin-bottom:.4rem;"><b style="font-family:Syne,sans-serif;font-size:.75rem;color:#55556a;text-transform:uppercase;letter-spacing:1.5px;">Match details</b>', unsafe_allow_html=True)
     pts_loser   = st.number_input("Points (Loser)", min_value=0, value=1200, step=50)
     nb_sets     = st.selectbox("Sets played", [2, 3])
     is_3sets    = 1 if nb_sets == 3 else 0
@@ -69,7 +69,7 @@ with col2:
     st.markdown('</div>', unsafe_allow_html=True)
 
 with col3:
-    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#55556a;">Context</div>', unsafe_allow_html=True)
+    st.markdown('<div style="background:#0d0d1a;border:1px solid #1e1e2e;border-top:2px solid #55556a;border-radius:12px;padding:1rem 1rem .6rem;margin-bottom:.4rem;"><b style="font-family:Syne,sans-serif;font-size:.75rem;color:#55556a;text-transform:uppercase;letter-spacing:1.5px;">Context</b>', unsafe_allow_html=True)
     year       = st.number_input("Year",  value=2024, min_value=2018, max_value=2030)
     month      = st.slider("Month", 1, 12, 6, key="month_reg")
     quarter    = int((month - 1) // 3 + 1)
@@ -88,7 +88,7 @@ metric_row([
 ])
 
 # ─── Predict ─────────────────────────────────────────────────────────────────
-st.markdown('<hr class="dark-divider">', unsafe_allow_html=True)
+st.markdown('<hr style="border:none;border-top:1px solid #1a1a2a;margin:1.5rem 0;">', unsafe_allow_html=True)
 predict = st.button("Run prediction", type="primary", use_container_width=True)
 
 if predict:

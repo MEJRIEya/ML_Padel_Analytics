@@ -92,7 +92,7 @@ if ts_data is not None:
     st.plotly_chart(fig_h, use_container_width=True)
 
 # ─── Forecast ─────────────────────────────────────────────────────────────────
-st.markdown('<hr class="dark-divider">', unsafe_allow_html=True)
+st.markdown('<hr style="border:none;border-top:1px solid #1a1a2a;margin:1.5rem 0;">', unsafe_allow_html=True)
 run = st.button("Run forecast", type="primary", use_container_width=True)
 
 if run:
