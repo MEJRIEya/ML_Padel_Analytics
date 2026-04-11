@@ -280,9 +280,8 @@ Navigate between pages using the left sidebar. Each page provides an input form 
 
 ## 👤 Author
 
-**[Your Name]**
-- GitHub: [@YOUR_USERNAME](https://github.com/YOUR_USERNAME)
-- LinkedIn: [your-linkedin](https://linkedin.com/in/your-linkedin)
+Mejri Eya
+- GitHub:MEJRIEya(https://github.com/MEJRIEya)
 
 ---
 
