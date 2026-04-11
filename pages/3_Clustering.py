@@ -2,16 +2,32 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import joblib
-import plotly.express as px
 import plotly.graph_objects as go
-from sklearn.decomposition import PCA
 
-st.set_page_config(page_title="👥 Clustering — Profils Joueurs", page_icon="👥", layout="wide")
+import sys, os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.style import (
+    apply_global_style, render_sidebar, page_header,
+    section_label, metric_row, result_card, info_box,
+    page_footer, PLOTLY_LAYOUT
+)
 
-st.title("👥 Segmentation des Joueurs de Padel")
-st.markdown("Identifiez le **profil de cluster** d'un joueur selon ses statistiques de classement et de performance.")
+st.set_page_config(
+    page_title="Clustering · Padel ML",
+    page_icon="👥", layout="wide",
+    initial_sidebar_state="expanded"
+)
+apply_global_style()
+render_sidebar(active="clustering")
 
-# ─── Chargement des modèles ───────────────────────────────────────────────────
+page_header(
+    module="clustering",
+    title="Player Segmentation",
+    subtitle="Identifies a player's performance profile using WPT ranking stats and match history.",
+    tags=["K-Means", "DBSCAN", "Silhouette Score", "PCA 2D"]
+)
+
+# ─── Load models ─────────────────────────────────────────────────────────────
 @st.cache_resource
 def load_models():
     try:
@@ -21,163 +37,165 @@ def load_models():
         features = joblib.load("models/cluster_features.pkl")
         return kmeans, scaler, imputer, features
     except FileNotFoundError as e:
-        st.error(f"❌ Modèle introuvable : {e}\n\nVeuillez d'abord exporter les modèles depuis le notebook `04_clustering_E.ipynb`.")
+        st.error(f"Model not found: {e} — run notebook `04_clustering_E.ipynb` first.")
         st.stop()
 
 kmeans, scaler, imputer, features = load_models()
 n_clusters = kmeans.n_clusters
 
-# ─── Labels descriptifs des clusters (à adapter selon vos résultats) ─────────
+# ─── Cluster label definitions (adapt after running your notebook) ─────────
 CLUSTER_LABELS = {
-    0: ("🥇 Elite", "Top joueurs — points élevés, win rate > 70%", "#e74c3c"),
-    1: ("📈 En progression", "Joueurs mid-level en montée de classement", "#3498db"),
-    2: ("🌱 Débutant/Amateur", "Peu de matchs, classement bas", "#2ecc71"),
-    3: ("⚖️ Confirmé stable", "Joueurs réguliers, classement moyen stable", "#f39c12"),
-    4: ("🔄 Variable", "Profil irrégulier, fort écart win/loss", "#9b59b6"),
+    0: ("Elite",        "Top-ranked, high win rate (>70%), many matches",  "#1d9e75"),
+    1: ("Rising",       "Mid-level, upward trajectory in ranking",         "#378add"),
+    2: ("Amateur",      "Low points, few matches, early-stage player",     "#ef9f27"),
+    3: ("Established",  "Stable mid-ranking, consistent win/loss ratio",   "#d85a30"),
+    4: ("Inconsistent", "Irregular profile, high variance win/loss",       "#9b59b6"),
 }
 
-# ─── Formulaire de saisie ─────────────────────────────────────────────────────
-st.subheader("📝 Données du joueur à classifier")
+# ─── Input form ───────────────────────────────────────────────────────────────
+section_label("Player statistics")
 
 col1, col2 = st.columns(2)
 
 with col1:
-    st.markdown("**📊 Classement WPT**")
-    points   = st.number_input("Points WPT",     min_value=0,    value=1000, step=50)
-    position = st.number_input("Position au classement", min_value=1, value=25, step=1)
-    move     = st.number_input("Move (variation rang)", value=0, step=1,
-                               help="Positif = progression, négatif = régression")
-    level    = st.selectbox("Niveau (Level)", options=[1, 2, 3, 4], index=1,
-                            help="1=Open, 2=P1, 3=P2, 4=Master")
+    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#ef9f27;">WPT Ranking</div>', unsafe_allow_html=True)
+    points   = st.number_input("WPT Points",     min_value=0,  value=1000, step=50)
+    position = st.number_input("Ranking position", min_value=1, value=25,  step=1)
+    move     = st.number_input("Move (rank change)", value=0, step=1,
+                               help="Positive = climbed, negative = dropped")
+    level    = st.selectbox("Level", [1, 2, 3, 4], index=1,
+                            help="1=Open  2=P1  3=P2  4=Master")
+    st.markdown('</div>', unsafe_allow_html=True)
 
 with col2:
-    st.markdown("**🏆 Statistiques de performance**")
-    total_wins   = st.number_input("Nombre de victoires",   min_value=0, value=20, step=1)
-    total_loss   = st.number_input("Nombre de défaites",    min_value=0, value=10, step=1)
+    st.markdown('<div class="input-panel"><div class="input-panel-title" style="color:#55556a;">Performance stats</div>', unsafe_allow_html=True)
+    total_wins = st.number_input("Wins",   min_value=0, value=20, step=1)
+    total_loss = st.number_input("Losses", min_value=0, value=10, step=1)
     total_matchs = total_wins + total_loss
     win_rate     = total_wins / total_matchs if total_matchs > 0 else 0.0
-    genre_sel    = st.selectbox("Genre", ["M", "F"])
+    genre_sel    = st.selectbox("Gender", ["M", "F"])
     genre_enc    = 0 if genre_sel == "M" else 1
+    st.markdown('</div>', unsafe_allow_html=True)
 
-    st.metric("Total matchs calculé", total_matchs)
-    st.metric("Win Rate calculé", f"{win_rate:.1%}")
+metric_row([
+    {"label": "Total matches",  "value": str(total_matchs)},
+    {"label": "Win rate",       "value": f"{win_rate:.1%}"},
+    {"label": "Ranking",        "value": f"#{position}", "sub": f"Move {move:+}"},
+    {"label": "Points",         "value": f"{points:,}"},
+])
 
-# ─── Prédiction du cluster ────────────────────────────────────────────────────
-st.divider()
+# ─── Predict ─────────────────────────────────────────────────────────────────
+st.markdown('<hr class="dark-divider">', unsafe_allow_html=True)
+predict = st.button("Identify player profile", type="primary", use_container_width=True)
 
-if st.button("🔍 Identifier le profil du joueur", type="primary", use_container_width=True):
-
+if predict:
     input_dict = {
-        'Points':       points,
-        'Position':     position,
-        'Move':         move,
-        'total_wins':   total_wins,
-        'total_loss':   total_loss,
-        'total_matchs': total_matchs,
-        'win_rate':     win_rate,
-        'Level':        level,
-        'Genre':        genre_enc,
+        'Points': points, 'Position': position, 'Move': move,
+        'total_wins': total_wins, 'total_loss': total_loss,
+        'total_matchs': total_matchs, 'win_rate': win_rate,
+        'Level': level, 'Genre': genre_enc,
     }
+    inp          = pd.DataFrame([{k: input_dict.get(k, 0) for k in features}])
+    inp_imp      = imputer.transform(inp)
+    inp_scaled   = scaler.transform(inp_imp)
+    cluster_id   = int(kmeans.predict(inp_scaled)[0])
+    distances    = kmeans.transform(inp_scaled)[0]
+    confidence   = 1 - (distances[cluster_id] / distances.sum())
 
-    # Aligner sur les features du modèle
-    input_df = pd.DataFrame([{k: input_dict.get(k, 0) for k in features}])
-    input_imputed = imputer.transform(input_df)
-    input_scaled  = scaler.transform(input_imputed)
+    lbl, desc, color = CLUSTER_LABELS.get(cluster_id, (f"Cluster {cluster_id}", "", "#888780"))
 
-    cluster_id = int(kmeans.predict(input_scaled)[0])
+    # ── Main result ───────────────────────────────────────────────────────────
+    section_label("Profile identified")
+    result_card(f"""
+        <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
+            <div style="font-family:'Syne',sans-serif;font-size:1.6rem;font-weight:800;color:{color};">
+                {lbl}
+            </div>
+            <span class="tag" style="background:{color}22;color:{color};font-size:12px;padding:5px 14px;">
+                Cluster #{cluster_id}
+            </span>
+            <span class="tag tag-gray">{confidence:.1%} confidence</span>
+        </div>
+        <div style="margin-top:0.5rem;font-size:13px;color:#55556a;">{desc}</div>
+    """, variant="warning")
 
-    # Distance aux centres de tous les clusters
-    distances = kmeans.transform(input_scaled)[0]
-    confidence = 1 - (distances[cluster_id] / distances.sum())
-
-    # ─── Résultat principal ───────────────────────────────────────────────────
-    label, desc, color = CLUSTER_LABELS.get(cluster_id, (f"Cluster {cluster_id}", "Profil identifié", "#95a5a6"))
-
-    st.markdown(f"""
-    <div style="background-color:{color}22; border-left: 5px solid {color}; 
-                padding: 20px; border-radius: 8px; margin-bottom: 20px;">
-        <h2 style="color:{color}; margin:0;">{label}</h2>
-        <p style="font-size:16px; margin:8px 0 0 0;">{desc}</p>
-        <p style="color:gray; margin:4px 0 0 0;">Cluster #{cluster_id} | Confiance : {confidence:.1%}</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # ─── Distances à chaque cluster ──────────────────────────────────────────
+    # ── Charts ────────────────────────────────────────────────────────────────
+    section_label("Cluster analysis")
     col_g1, col_g2 = st.columns(2)
 
     with col_g1:
-        dist_labels = [CLUSTER_LABELS.get(i, (f"Cluster {i}", "", "#gray"))[0] for i in range(n_clusters)]
-        colors_bar  = [CLUSTER_LABELS.get(i, ("", "", "#95a5a6"))[2] for i in range(n_clusters)]
-        colors_bar[cluster_id] = color
-
-        fig_dist = go.Figure(go.Bar(
-            x=dist_labels,
-            y=distances,
-            marker_color=colors_bar,
+        # Distance bar chart
+        labels = [CLUSTER_LABELS.get(i, (f"Cluster {i}", "", "#888"))[0] for i in range(n_clusters)]
+        bar_colors = [
+            color if i == cluster_id else "#1e1e2e"
+            for i in range(n_clusters)
+        ]
+        fig_d = go.Figure(go.Bar(
+            x=labels, y=distances,
+            marker_color=bar_colors,
             text=[f"{d:.2f}" for d in distances],
-            textposition="outside"
+            textposition="outside",
+            textfont=dict(color="#8888a0", size=11),
         ))
-        fig_dist.update_layout(
-            title="Distance aux centres des clusters<br><sup>Plus c'est petit = plus proche du cluster</sup>",
-            yaxis_title="Distance (espace normalisé)",
-            height=350,
-            showlegend=False
+        ld = dict(**PLOTLY_LAYOUT)
+        ld.update(
+            title="Distance to cluster centres",
+            yaxis=dict(**PLOTLY_LAYOUT["yaxis"], title="Distance (norm.)"),
+            height=300, showlegend=False
         )
-        st.plotly_chart(fig_dist, use_container_width=True)
+        fig_d.update_layout(**ld)
+        st.plotly_chart(fig_d, use_container_width=True)
 
     with col_g2:
-        # Radar chart du profil joueur vs moyenne cluster
-        radar_features = ['Points', 'Position', 'total_wins', 'win_rate']
-        radar_features = [f for f in radar_features if f in features]
+        # Radar chart
+        radar_f = [f for f in ['Points', 'Position', 'total_wins', 'win_rate'] if f in features]
+        refs    = {'Points': 3000, 'Position': 100, 'total_wins': 100, 'win_rate': 1.0}
+        vals    = [input_dict.get(f, 0) for f in radar_f]
+        v_norm  = [min(v / refs.get(f, max(abs(v), 1)), 1.0) for v, f in zip(vals, radar_f)]
 
-        # Normaliser entre 0 et 1 pour le radar
-        vals = [input_dict.get(f, 0) for f in radar_features]
-        # Valeurs de référence approximatives pour normalisation
-        refs = {'Points': 3000, 'Position': 100, 'total_wins': 100, 'win_rate': 1.0}
-        vals_norm = [min(v / refs.get(f, max(v, 1)), 1.0) for v, f in zip(vals, radar_features)]
-
-        fig_radar = go.Figure(go.Scatterpolar(
-            r=vals_norm + [vals_norm[0]],
-            theta=radar_features + [radar_features[0]],
+        fig_r = go.Figure(go.Scatterpolar(
+            r=v_norm + [v_norm[0]],
+            theta=radar_f + [radar_f[0]],
             fill='toself',
             line_color=color,
-            fillcolor=color + "44",
-            name="Joueur"
+            fillcolor=color + "33",
+            name="Player",
         ))
-        fig_radar.update_layout(
-            polar=dict(radialaxis=dict(visible=True, range=[0, 1])),
-            title="Profil du joueur (normalisé)",
-            height=350,
+        fig_r.update_layout(
+            polar=dict(
+                bgcolor="#0f0f1a",
+                radialaxis=dict(visible=True, range=[0, 1], gridcolor="#1e1e2e", tickfont=dict(color="#55556a")),
+                angularaxis=dict(gridcolor="#1e1e2e", tickfont=dict(color="#8888a0")),
+            ),
+            paper_bgcolor="rgba(0,0,0,0)",
+            font=dict(family="DM Sans", color="#8888a0"),
+            title=dict(text="Player profile (normalised)", font=dict(family="Syne", color="#e2e2e8", size=14)),
+            height=300,
+            showlegend=False,
         )
-        st.plotly_chart(fig_radar, use_container_width=True)
+        st.plotly_chart(fig_r, use_container_width=True)
 
-    # ─── Tableau de tous les profils ─────────────────────────────────────────
-    st.subheader("📋 Description de tous les profils")
-    profiles_data = []
+    # ── All profiles table ────────────────────────────────────────────────────
+    section_label("All cluster profiles")
+    rows = []
     for cid in range(n_clusters):
-        lbl, dsc, clr = CLUSTER_LABELS.get(cid, (f"Cluster {cid}", "-", "#gray"))
-        profiles_data.append({
+        l, d, c = CLUSTER_LABELS.get(cid, (f"Cluster {cid}", "-", "#888"))
+        rows.append({
             "Cluster": f"#{cid}",
-            "Profil": lbl,
-            "Description": dsc,
-            "Sélectionné": "✅" if cid == cluster_id else ""
+            "Profile": l,
+            "Description": d,
+            "Selected": "✓" if cid == cluster_id else "",
         })
-    st.dataframe(pd.DataFrame(profiles_data), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
-# ─── Infos sur le modèle ─────────────────────────────────────────────────────
-with st.expander("ℹ️ Informations sur le modèle de clustering"):
-    st.markdown(f"""
-    **Algorithme :** K-Means avec K={n_clusters} clusters (optimal selon méthode du coude + Silhouette Score)
-    
-    **Features utilisées :** {', '.join(features)}
-    
-    **Prétraitement :**
-    - Imputation des valeurs manquantes (médiane)
-    - Normalisation StandardScaler
-    
-    **Comparaison avec DBSCAN :**
-    K-Means a été retenu car DBSCAN génère trop de points de bruit sur ce dataset de joueurs de padel.
-    
-    **⚠️ Note :** Les labels des clusters ("Elite", "En progression"...) sont basés sur l'interprétation 
-    des profils moyens de chaque groupe. Adaptez-les selon vos résultats réels des notebooks.
+with st.expander("Model details"):
+    info_box(f"""
+    <strong>K-Means</strong> — K={n_clusters} (optimal via Elbow + Silhouette + Davies-Bouldin).<br>
+    <strong>DBSCAN</strong> — tested but K-Means retained (fewer noise points on this dataset).<br>
+    <strong>Preprocessing:</strong> Median imputation → StandardScaler → PCA 2D for visualisation.<br>
+    <strong>Features:</strong> <code>Points</code>, <code>Position</code>, <code>Move</code>,
+    <code>total_wins</code>, <code>total_loss</code>, <code>total_matchs</code>,
+    <code>win_rate</code>, <code>Level</code>, <code>Genre</code>
     """)
+
+page_footer()

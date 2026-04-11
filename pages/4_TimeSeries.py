@@ -3,261 +3,241 @@ import pandas as pd
 import numpy as np
 import pickle
 import plotly.graph_objects as go
-import plotly.express as px
-from datetime import datetime, timedelta
 import warnings
 warnings.filterwarnings("ignore")
 
-st.set_page_config(page_title="📈 Séries Temporelles", page_icon="📈", layout="wide")
+import sys, os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.style import (
+    apply_global_style, render_sidebar, page_header,
+    section_label, metric_row, result_card, info_box,
+    page_footer, PLOTLY_LAYOUT
+)
 
-st.title("📈 Prévision du Nombre de Matchs par Mois")
-st.markdown("Prévision du **nombre de matchs de padel** joués par mois — modèles SARIMA et Prophet.")
+st.set_page_config(
+    page_title="Time Series · Padel ML",
+    page_icon="📈", layout="wide",
+    initial_sidebar_state="expanded"
+)
+apply_global_style()
+render_sidebar(active="timeseries")
 
-# ─── Chargement des modèles & données ────────────────────────────────────────
+page_header(
+    module="timeseries",
+    title="Monthly Match Forecast",
+    subtitle="Forecasts the number of padel matches played per month using Prophet and SARIMA models.",
+    tags=["Prophet (Meta)", "SARIMA", "MAPE", "95% confidence interval"]
+)
+
+# ─── Load models ─────────────────────────────────────────────────────────────
 @st.cache_resource
 def load_models():
-    errors = []
-    prophet_model = None
-    sarima_fit    = None
-    ts_data       = None
-
+    errors, prophet_model, sarima_fit, ts_data = [], None, None, None
     try:
         with open("models/ts_prophet.pkl", "rb") as f:
             prophet_model = pickle.load(f)
     except FileNotFoundError:
-        errors.append("❌ Prophet : `models/ts_prophet.pkl` introuvable")
-
+        errors.append(("error", "Prophet model not found — <code>models/ts_prophet.pkl</code> missing."))
     try:
         from statsmodels.tsa.statespace.sarimax import SARIMAXResults
         sarima_fit = SARIMAXResults.load("models/ts_sarima.pkl")
     except Exception:
-        errors.append("⚠️ SARIMA : modèle non chargé (optionnel)")
-
+        errors.append(("warning", "SARIMA model not loaded (optional)."))
     try:
         ts_data = pd.read_csv("models/ts_data.csv", parse_dates=["ds"])
     except FileNotFoundError:
-        errors.append("❌ Données : `models/ts_data.csv` introuvable")
-
+        errors.append(("error", "Historical data not found — <code>models/ts_data.csv</code> missing."))
     return prophet_model, sarima_fit, ts_data, errors
 
 prophet_model, sarima_fit, ts_data, load_errors = load_models()
+for lvl, msg in load_errors:
+    (st.error if lvl == "error" else st.warning)(msg)
 
-if load_errors:
-    for err in load_errors:
-        if err.startswith("❌"):
-            st.error(err)
-        else:
-            st.warning(err)
+# ─── Settings ─────────────────────────────────────────────────────────────────
+section_label("Forecast settings")
+col_s1, col_s2, col_s3 = st.columns(3)
+with col_s1:
+    horizon = st.slider("Forecast horizon (months)", 1, 24, 6)
+with col_s2:
+    opts = ["Prophet", "SARIMA", "Both"] if sarima_fit else ["Prophet"]
+    model_choice = st.selectbox("Model", opts)
+with col_s3:
+    show_ci = st.checkbox("Show confidence interval", value=True)
 
-# ─── Paramètres de prévision ─────────────────────────────────────────────────
-st.subheader("⚙️ Paramètres de prévision")
-
-col1, col2, col3 = st.columns(3)
-with col1:
-    horizon = st.slider("Horizon de prévision (mois)", min_value=1, max_value=24, value=6)
-with col2:
-    model_choice = st.selectbox(
-        "Modèle à utiliser",
-        options=["Prophet", "SARIMA", "Les deux"] if sarima_fit else ["Prophet"],
-        index=0
-    )
-with col3:
-    show_interval = st.checkbox("Afficher l'intervalle de confiance", value=True)
-
-st.divider()
-
-# ─── Visualisation des données historiques ───────────────────────────────────
+# ─── Historical overview ──────────────────────────────────────────────────────
 if ts_data is not None:
-    st.subheader("📊 Données historiques")
+    section_label("Historical data")
+    metric_row([
+        {"label": "Total matches",    "value": f"{ts_data['nb_matchs'].sum():,}"},
+        {"label": "Months covered",   "value": str(len(ts_data))},
+        {"label": "Monthly average",  "value": f"{ts_data['nb_matchs'].mean():.0f}"},
+        {"label": "Peak month",       "value": f"{ts_data['nb_matchs'].max():,}"},
+    ])
 
-    fig_hist = go.Figure()
-    fig_hist.add_trace(go.Scatter(
-        x=ts_data["ds"],
-        y=ts_data["nb_matchs"],
-        mode="lines+markers",
-        name="Matchs historiques",
-        line=dict(color="#3498db", width=2),
-        marker=dict(size=5)
-    ))
-    fig_hist.update_layout(
-        title="Nombre de matchs de padel par mois (historique)",
-        xaxis_title="Date",
-        yaxis_title="Nombre de matchs",
-        height=300,
-        hovermode="x unified"
-    )
-    st.plotly_chart(fig_hist, use_container_width=True)
-
-    col_s1, col_s2, col_s3 = st.columns(3)
-    col_s1.metric("Total matchs historiques", f"{ts_data['nb_matchs'].sum():,}")
-    col_s2.metric("Mois couverts", len(ts_data))
-    col_s3.metric("Moyenne mensuelle", f"{ts_data['nb_matchs'].mean():.0f}")
-
-# ─── Prévisions ───────────────────────────────────────────────────────────────
-st.subheader(f"🔮 Prévisions — {horizon} prochains mois")
-
-run_prophet = (model_choice in ["Prophet", "Les deux"]) and prophet_model is not None
-run_sarima  = (model_choice in ["SARIMA", "Les deux"])  and sarima_fit is not None
-
-if not run_prophet and not run_sarima:
-    st.warning("Aucun modèle disponible. Vérifiez que les fichiers .pkl sont bien dans `models/`.")
-    st.stop()
-
-fig_forecast = go.Figure()
-
-# Historique
-if ts_data is not None:
-    fig_forecast.add_trace(go.Scatter(
+    fig_h = go.Figure()
+    fig_h.add_trace(go.Scatter(
         x=ts_data["ds"], y=ts_data["nb_matchs"],
-        mode="lines", name="Historique",
-        line=dict(color="#3498db", width=2)
+        mode="lines+markers", name="Historical",
+        line=dict(color="#d85a30", width=2),
+        marker=dict(size=4, color="#d85a30"),
+        fill="tozeroy", fillcolor="rgba(216,90,48,0.06)",
     ))
-
-# ── Prophet ──────────────────────────────────────────────────────────────────
-prophet_future_df = None
-if run_prophet:
-    with st.spinner("⏳ Calcul Prophet en cours..."):
-        try:
-            last_date = ts_data["ds"].max() if ts_data is not None else pd.Timestamp.now()
-            future = prophet_model.make_future_dataframe(
-                periods=horizon, freq="MS", include_history=True
-            )
-            forecast = prophet_model.predict(future)
-            future_only = forecast[forecast["ds"] > last_date].head(horizon)
-            future_only = future_only.copy()
-            future_only["yhat"]       = future_only["yhat"].clip(lower=0).round(0).astype(int)
-            future_only["yhat_lower"] = future_only["yhat_lower"].clip(lower=0).round(0).astype(int)
-            future_only["yhat_upper"] = future_only["yhat_upper"].clip(lower=0).round(0).astype(int)
-            prophet_future_df = future_only[["ds", "yhat", "yhat_lower", "yhat_upper"]]
-
-            # Intervalle de confiance
-            if show_interval:
-                fig_forecast.add_trace(go.Scatter(
-                    x=pd.concat([future_only["ds"], future_only["ds"][::-1]]),
-                    y=pd.concat([future_only["yhat_upper"], future_only["yhat_lower"][::-1]]),
-                    fill="toself", fillcolor="rgba(231,76,60,0.15)",
-                    line=dict(color="rgba(255,255,255,0)"),
-                    name="IC Prophet 95%", showlegend=True
-                ))
-
-            fig_forecast.add_trace(go.Scatter(
-                x=future_only["ds"], y=future_only["yhat"],
-                mode="lines+markers", name="Prévision Prophet",
-                line=dict(color="#e74c3c", width=2.5, dash="dot"),
-                marker=dict(size=8, symbol="diamond")
-            ))
-        except Exception as e:
-            st.error(f"Erreur Prophet : {e}")
-
-# ── SARIMA ────────────────────────────────────────────────────────────────────
-sarima_future_df = None
-if run_sarima:
-    with st.spinner("⏳ Calcul SARIMA en cours..."):
-        try:
-            sarima_forecast = sarima_fit.forecast(steps=horizon)
-            sarima_forecast = np.maximum(sarima_forecast, 0)
-
-            last_date = ts_data["ds"].max() if ts_data is not None else pd.Timestamp.now()
-            future_dates = pd.date_range(
-                start=last_date + pd.DateOffset(months=1),
-                periods=horizon, freq="MS"
-            )
-            sarima_future_df = pd.DataFrame({
-                "ds":   future_dates,
-                "yhat": sarima_forecast.round(0).astype(int)
-            })
-
-            fig_forecast.add_trace(go.Scatter(
-                x=sarima_future_df["ds"], y=sarima_future_df["yhat"],
-                mode="lines+markers", name="Prévision SARIMA",
-                line=dict(color="#f39c12", width=2.5, dash="dot"),
-                marker=dict(size=8, symbol="square")
-            ))
-        except Exception as e:
-            st.error(f"Erreur SARIMA : {e}")
-
-fig_forecast.update_layout(
-    title=f"Prévision — {horizon} prochains mois",
-    xaxis_title="Date",
-    yaxis_title="Nombre de matchs",
-    height=420,
-    hovermode="x unified",
-    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-)
-st.plotly_chart(fig_forecast, use_container_width=True)
-
-# ─── Tableau des prévisions ───────────────────────────────────────────────────
-st.subheader("📋 Tableau des prévisions")
-
-dfs = []
-if prophet_future_df is not None:
-    df_p = prophet_future_df.copy()
-    df_p.columns = ["Date", "Prophet (prévu)", "IC Bas", "IC Haut"]
-    df_p["Date"] = df_p["Date"].dt.strftime("%Y-%m")
-    dfs.append(df_p.set_index("Date"))
-
-if sarima_future_df is not None:
-    df_s = sarima_future_df.copy()
-    df_s.columns = ["Date", "SARIMA (prévu)"]
-    df_s["Date"] = df_s["Date"].dt.strftime("%Y-%m")
-    dfs.append(df_s.set_index("Date"))
-
-if dfs:
-    combined = pd.concat(dfs, axis=1)
-    st.dataframe(combined, use_container_width=True)
-
-    # Export CSV
-    csv = combined.reset_index().to_csv(index=False).encode("utf-8")
-    st.download_button(
-        label="⬇️ Télécharger les prévisions (CSV)",
-        data=csv,
-        file_name=f"previsions_matchs_{horizon}mois.csv",
-        mime="text/csv"
+    lh = dict(**PLOTLY_LAYOUT)
+    lh.update(
+        title="Monthly match volume — historical",
+        yaxis=dict(**PLOTLY_LAYOUT["yaxis"], title="Matches"),
+        height=280, showlegend=False, hovermode="x unified"
     )
+    fig_h.update_layout(**lh)
+    st.plotly_chart(fig_h, use_container_width=True)
 
-# ─── Décomposition saisonnière (si données disponibles) ──────────────────────
-if ts_data is not None and len(ts_data) >= 12:
-    with st.expander("🔬 Analyse de la saisonnalité (Prophet)"):
-        if run_prophet and prophet_model is not None:
+# ─── Forecast ─────────────────────────────────────────────────────────────────
+st.markdown('<hr class="dark-divider">', unsafe_allow_html=True)
+run = st.button("Run forecast", type="primary", use_container_width=True)
+
+if run:
+    run_prophet = model_choice in ["Prophet", "Both"] and prophet_model is not None
+    run_sarima  = model_choice in ["SARIMA", "Both"]  and sarima_fit  is not None
+
+    if not run_prophet and not run_sarima:
+        st.warning("No model available — check that .pkl files are in `models/`.")
+        st.stop()
+
+    fig_f = go.Figure()
+    last_date = ts_data["ds"].max() if ts_data is not None else pd.Timestamp.now()
+
+    # Historical
+    if ts_data is not None:
+        fig_f.add_trace(go.Scatter(
+            x=ts_data["ds"], y=ts_data["nb_matchs"],
+            mode="lines", name="Historical",
+            line=dict(color="#8888a0", width=1.5),
+        ))
+
+    prophet_df, sarima_df = None, None
+
+    # ── Prophet ──────────────────────────────────────────────────────────────
+    if run_prophet:
+        with st.spinner("Computing Prophet forecast..."):
             try:
-                future_full = prophet_model.make_future_dataframe(periods=0, freq="MS")
-                forecast_full = prophet_model.predict(future_full)
+                future   = prophet_model.make_future_dataframe(periods=horizon, freq="MS", include_history=True)
+                forecast = prophet_model.predict(future)
+                fut      = forecast[forecast["ds"] > last_date].head(horizon).copy()
+                for col in ["yhat", "yhat_lower", "yhat_upper"]:
+                    fut[col] = fut[col].clip(lower=0).round(0).astype(int)
+                prophet_df = fut[["ds", "yhat", "yhat_lower", "yhat_upper"]]
 
-                # Tendance
-                fig_trend = px.line(
-                    forecast_full, x="ds", y="trend",
-                    title="Tendance long terme (Prophet)",
-                    labels={"ds": "Date", "trend": "Tendance"}
-                )
-                fig_trend.update_traces(line_color="#9b59b6")
-                st.plotly_chart(fig_trend, use_container_width=True)
-
-                # Saisonnalité annuelle
-                if "yearly" in forecast_full.columns:
-                    fig_seasonal = px.line(
-                        forecast_full.head(12), x="ds", y="yearly",
-                        title="Saisonnalité annuelle",
-                        labels={"ds": "Date", "yearly": "Effet saisonnier"}
-                    )
-                    fig_seasonal.update_traces(line_color="#1abc9c")
-                    st.plotly_chart(fig_seasonal, use_container_width=True)
+                if show_ci:
+                    fig_f.add_trace(go.Scatter(
+                        x=pd.concat([fut["ds"], fut["ds"][::-1]]),
+                        y=pd.concat([fut["yhat_upper"], fut["yhat_lower"][::-1]]),
+                        fill="toself", fillcolor="rgba(216,90,48,0.1)",
+                        line=dict(color="rgba(0,0,0,0)"),
+                        name="Prophet 95% CI", showlegend=True,
+                    ))
+                fig_f.add_trace(go.Scatter(
+                    x=fut["ds"], y=fut["yhat"],
+                    mode="lines+markers", name="Prophet forecast",
+                    line=dict(color="#d85a30", width=2.5, dash="dot"),
+                    marker=dict(size=8, symbol="diamond", color="#d85a30"),
+                ))
             except Exception as e:
-                st.warning(f"Décomposition non disponible : {e}")
+                st.error(f"Prophet error: {e}")
 
-# ─── Informations sur les modèles ─────────────────────────────────────────────
-with st.expander("ℹ️ Informations sur les modèles"):
-    st.markdown("""
-    | Modèle | Caractéristiques | Meilleur pour |
-    |--------|-----------------|---------------|
-    | **Prophet** (Meta) | Gère automatiquement saisonnalité, jours fériés, tendances | Séries longues, saisonnalité complexe |
-    | **SARIMA** | Modèle statistique autorégressif saisonnier | Séries courtes, interprétabilité statistique |
-    
-    **Variable cible :** Nombre de matchs de padel agrégés par mois
-    
-    **Source des données :** `fact_performance` jointure `dim_date` → agrégation mensuelle
-    
-    **Métriques d'évaluation :** RMSE, MAE, MAPE (%) sur le test set (20% des données)
-    
-    **Conclusion :** Prophet est recommandé car il fournit des intervalles de confiance 
-    et gère mieux la saisonnalité irrégulière du calendrier WPT.
+    # ── SARIMA ────────────────────────────────────────────────────────────────
+    if run_sarima:
+        with st.spinner("Computing SARIMA forecast..."):
+            try:
+                fc_vals = np.maximum(sarima_fit.forecast(steps=horizon), 0)
+                dates   = pd.date_range(start=last_date + pd.DateOffset(months=1), periods=horizon, freq="MS")
+                sarima_df = pd.DataFrame({"ds": dates, "yhat": fc_vals.round(0).astype(int)})
+                fig_f.add_trace(go.Scatter(
+                    x=sarima_df["ds"], y=sarima_df["yhat"],
+                    mode="lines+markers", name="SARIMA forecast",
+                    line=dict(color="#ef9f27", width=2.5, dash="dot"),
+                    marker=dict(size=8, symbol="square", color="#ef9f27"),
+                ))
+            except Exception as e:
+                st.error(f"SARIMA error: {e}")
+
+    lf = dict(**PLOTLY_LAYOUT)
+    lf.update(
+        title=f"Forecast — next {horizon} months",
+        yaxis=dict(**PLOTLY_LAYOUT["yaxis"], title="Matches"),
+        height=400, hovermode="x unified",
+        legend=dict(bgcolor="rgba(0,0,0,0)", orientation="h", y=1.08, x=0),
+    )
+    fig_f.update_layout(**lf)
+
+    section_label("Forecast chart")
+    st.plotly_chart(fig_f, use_container_width=True)
+
+    # ── Forecast table ────────────────────────────────────────────────────────
+    section_label("Forecast table")
+    dfs = []
+    if prophet_df is not None:
+        dp = prophet_df.copy()
+        dp.columns = ["Date", "Prophet", "IC Low", "IC High"]
+        dp["Date"] = dp["Date"].dt.strftime("%Y-%m")
+        dfs.append(dp.set_index("Date"))
+    if sarima_df is not None:
+        ds_ = sarima_df.copy()
+        ds_.columns = ["Date", "SARIMA"]
+        ds_["Date"] = ds_["Date"].dt.strftime("%Y-%m")
+        dfs.append(ds_.set_index("Date"))
+
+    if dfs:
+        combined = pd.concat(dfs, axis=1)
+        st.dataframe(combined, use_container_width=True)
+
+        csv = combined.reset_index().to_csv(index=False).encode("utf-8")
+        st.download_button(
+            "⬇ Download CSV",
+            data=csv,
+            file_name=f"forecast_{horizon}months.csv",
+            mime="text/csv",
+        )
+
+    # ── Result summary ────────────────────────────────────────────────────────
+    if prophet_df is not None:
+        avg_p = prophet_df["yhat"].mean()
+        result_card(f"""
+            <div style="font-family:'Syne',sans-serif;font-size:1.4rem;font-weight:800;color:#d85a30;">
+                ~{avg_p:.0f} matches / month
+            </div>
+            <div style="margin-top:0.4rem;font-size:13px;color:#55556a;">
+                Prophet average over next {horizon} months · 95% confidence interval included
+            </div>
+        """, variant="warning")
+
+# ─── Seasonality decomposition ────────────────────────────────────────────────
+if ts_data is not None and len(ts_data) >= 12 and prophet_model is not None:
+    with st.expander("Seasonality decomposition (Prophet)"):
+        try:
+            fc_full  = prophet_model.predict(
+                prophet_model.make_future_dataframe(periods=0, freq="MS")
+            )
+            fig_tr = go.Figure(go.Scatter(
+                x=fc_full["ds"], y=fc_full["trend"],
+                mode="lines", line=dict(color="#9b59b6", width=2),
+            ))
+            lt = dict(**PLOTLY_LAYOUT)
+            lt.update(title="Long-term trend (Prophet)", height=250, showlegend=False)
+            fig_tr.update_layout(**lt)
+            st.plotly_chart(fig_tr, use_container_width=True)
+        except Exception as e:
+            st.warning(f"Decomposition unavailable: {e}")
+
+with st.expander("Model details"):
+    info_box("""
+    <strong>Prophet (Meta)</strong> — Handles seasonality, holidays, trend changes automatically.
+    Best for long series with irregular seasonal patterns.<br>
+    <strong>SARIMA(1,1,1)(1,0,1,S)</strong> — Seasonal autoregressive model.
+    Best for short, well-structured series; more statistically interpretable.<br><br>
+    <strong>Tests applied:</strong> ADF + KPSS stationarity · ACF/PACF · Seasonal decomposition<br>
+    <strong>Evaluation:</strong> RMSE · MAE · MAPE% on last 20% of time series (test set)<br>
+    <strong>Conclusion:</strong> Prophet is recommended — it provides confidence intervals
+    and handles irregular WPT calendar seasonality better than SARIMA.
     """)
+
+page_footer()
